@@ -56,7 +56,7 @@ class TiledVaeWidgetsTest(unittest.TestCase):
     def test_widget_defaults(self):
         w = _tiled_vae_input_types()
         self.assertEqual(tuple(w), WIDGET_NAMES)
-        self.assertFalse(w["tiled_vae"][1]["default"])
+        self.assertTrue(w["tiled_vae"][1]["default"])
         self.assertEqual(w["vae_tile_size"][1]["default"], 512)
         self.assertEqual(w["vae_tile_overlap"][1]["default"], 64)
         self.assertEqual(w["vae_temporal_size"][1]["default"], 64)
@@ -79,6 +79,7 @@ class TiledVaeWidgetsTest(unittest.TestCase):
                 self.assertIn(name, params, msg="%s.run missing %s"
                               % (cls.__name__, name))
                 self.assertIsNotNone(params[name].default)
+            self.assertIs(params["tiled_vae"].default, True)
 
 
 class TiledVaeProxyTest(unittest.TestCase):

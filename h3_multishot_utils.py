@@ -132,17 +132,17 @@ def _tiled_vae_input_types():
     """
     return {
         "tiled_vae": ("BOOLEAN", {
-            "default": False,
+            "default": True,
             "label_on": "tiled VAE on",
             "label_off": "tiled VAE off",
-            "tooltip": "Decode (and encode) the video VAE in spatial / "
-                       "temporal tiles instead of the whole latent at once. "
-                       "Same mechanism as ComfyUI's stock VAEDecodeTiled. "
-                       "Off by default: a full-frame decode is faster and "
-                       "slightly cleaner when it fits in VRAM. Turn this on "
-                       "to recover from a VAE OOM at high resolution or long "
-                       "shots. The four dials below are ignored while this "
-                       "is off, and the node grays them out."}),
+            "tooltip": "When ON, this node's video encode/decode uses "
+                       "ComfyUI's tiled VAE (spatial + temporal tiles) on "
+                       "the normal sampler path. Two-pass upscale is gone; "
+                       "this is not gated on it, so a single-pass render "
+                       "still tiles. Same numbers as stock VAEDecodeTiled. "
+                       "When OFF the four dials below are ignored and "
+                       "grayed out, and the VAE runs on the whole latent "
+                       "at once (more VRAM, slightly faster if it fits)."}),
         "vae_tile_size": ("INT", {
             "default": 512, "min": 64, "max": 4096, "step": 32,
             "tooltip": "Pixel size of each spatial tile. Smaller uses less "
@@ -1731,7 +1731,7 @@ class H3MultishotSampler:
             self_anchor_voice=False, reference_image_size="match",
             preview_first_shot=False, chain_gain_control="off",
             save_every_shot=False, sigmas=None, output_scale=1.0,
-            upscale_model=None, tiled_vae=False, vae_tile_size=512,
+            upscale_model=None, tiled_vae=True, vae_tile_size=512,
             vae_tile_overlap=64, vae_temporal_size=64,
             vae_temporal_overlap=8):
         # two_pass_upscale is REMOVED as of 2.1.3. It spatially interpolated
@@ -1757,6 +1757,8 @@ class H3MultishotSampler:
         from comfy_extras import nodes_minimax_h3 as mmh3
         from comfy_extras.nodes_audio import vae_decode_audio
 
+        # Independent of two_pass_upscale (removed): wraps encode/decode on
+        # the path that actually runs, so a single-pass shot still tiles.
         video_vae = _maybe_tile_vae(
             video_vae, tiled_vae, vae_tile_size, vae_tile_overlap,
             vae_temporal_size, vae_temporal_overlap, tag="H3Multishot")
@@ -2999,7 +3001,7 @@ class H3MultishotMemorySampler:
             save_every_shot=False, sigmas=None, output_scale=1.0,
             upscale_model_name="(none)",
             master_normalize="luma+contrast", pin_frames="22", pin_noise=0.0,
-            pin_renorm=False, tiled_vae=False, vae_tile_size=512,
+            pin_renorm=False, tiled_vae=True, vae_tile_size=512,
             vae_tile_overlap=64, vae_temporal_size=64,
             vae_temporal_overlap=8):
         # two_pass_upscale is REMOVED as of 2.1.3. It spatially interpolated
@@ -3026,6 +3028,8 @@ class H3MultishotMemorySampler:
         from comfy_extras.nodes_audio import vae_decode_audio
         import comfy.model_management as _mm
 
+        # Independent of two_pass_upscale (removed): wraps encode/decode on
+        # the path that actually runs, so a single-pass shot still tiles.
         video_vae = _maybe_tile_vae(
             video_vae, tiled_vae, vae_tile_size, vae_tile_overlap,
             vae_temporal_size, vae_temporal_overlap, tag="H3Memory")
@@ -4520,7 +4524,7 @@ class H3InfiniteTakeSampler:
             total_frames, window_frames, overlap_frames, seed, steps,
             sampler_name="euler", scheduler="simple",
             derive_length_from_script=False, activation_reserve_gb=8.0,
-            tiled_vae=False, vae_tile_size=512, vae_tile_overlap=64,
+            tiled_vae=True, vae_tile_size=512, vae_tile_overlap=64,
             vae_temporal_size=64, vae_temporal_overlap=8):
         import torch
         import comfy.samplers as cs
