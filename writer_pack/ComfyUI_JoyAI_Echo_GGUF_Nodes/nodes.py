@@ -3310,6 +3310,12 @@ class JoyEcho_SingleShotGenerate:
                     "default": False,
                     "tooltip": "Enable layer-by-layer GPU offloading for DiT.",
                 }),
+                "decode_tiling": (["auto", "on", "off"], {
+                    "default": "auto",
+                    "tooltip": "Same as JoyEcho_Generate: temporal-chunked VAE decode "
+                               "(64-frame chunks, 24-frame blended overlap). auto = only when "
+                               "height*width*frames exceeds the known-safe budget.",
+                }),
             },
         }
 
@@ -3334,6 +3340,7 @@ class JoyEcho_SingleShotGenerate:
         enable_audio_memory: bool = True,
         audio_memory_window_size: int = 96,
         sequential_offload: bool = False,
+        decode_tiling: str = "auto",
     ):
         from ltx_distillation.inference.bidirectional_pipeline import BidirectionalAVInferencePipeline
         from ltx_distillation.inference.memory_bidirectional_pipeline import BidirectionalMemoryAVInferencePipeline
@@ -3522,6 +3529,20 @@ class JoyEcho_SingleShotGenerate:
         )
 
         # --- Phase B: Decode ---
+        _decode_tiling_config = None
+        if decode_tiling == "on" or (
+            decode_tiling == "auto"
+            and video_height * video_width * num_frames > 195_000_000
+        ):
+            from ltx_core.model.video_vae import TemporalTilingConfig, TilingConfig
+            _decode_tiling_config = TilingConfig(
+                spatial_config=None,
+                temporal_config=TemporalTilingConfig(
+                    tile_size_in_frames=64, tile_overlap_in_frames=24),
+            )
+            print("[JoyEcho] Tiled VAE decode ON (temporal 64f chunks, 24f overlap).",
+                  flush=True)
+
         if sequential_offload:
             offloader.remove()
         _move(generator, "cpu")
@@ -3531,7 +3552,8 @@ class JoyEcho_SingleShotGenerate:
         _move(audio_vae.vocoder, device)
 
         video_uint8, audio_waveform = decode_benchmark_sample(
-            video_vae, audio_vae, video_latent, audio_latent
+            video_vae, audio_vae, video_latent, audio_latent,
+            video_tiling_config=_decode_tiling_config,
         )
 
         if device.type == "cuda":
