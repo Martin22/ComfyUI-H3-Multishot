@@ -218,6 +218,25 @@ nothing.
   off for final masters.
 - Other toggles on the panel are not wired in these workflows.
 
+### Tiled VAE (on the sampler)
+
+The video VAE decode of a long high-res shot is a separate VRAM spike from
+the DiT. `tiled_vae` on `H3MultishotMemorySampler`, `H3MultishotSampler` and
+`H3InfiniteTakeSampler` splits that decode (and any video encode) into
+spatial / temporal tiles — the same mechanism as ComfyUI's stock
+`VAEDecodeTiled`.
+
+| Dial | Default | What it does |
+|---|---|---|
+| `tiled_vae` | **off** | Master switch. Off = full-frame VAE, faster and slightly cleaner when it fits. On = tiled. While this is off the four dials below are ignored **and grayed out on the node**. |
+| `vae_tile_size` | `512` | Pixel size of each spatial tile. Drop this first if the VAE still OOMs. |
+| `vae_tile_overlap` | `64` | Pixel overlap between tiles, to hide seams. Clamped to a quarter of tile size, same as stock. |
+| `vae_temporal_size` | `64` | Frames decoded at a time (video VAE). Drop this for long shots. |
+| `vae_temporal_overlap` | `8` | Overlapping frames between temporal chunks. |
+
+Leave it off unless the console has already named a VAE OOM. The numbers
+mean the same thing they mean on ComfyUI's own tiled-decode node.
+
 **VRAM RESERVE** sets activation headroom on the model loader. **Leave it at
 `0`.** A hand-set number *overrides* the measurement, so a value that suited
 one shape becomes wrong for the next — and too little headroom makes a
