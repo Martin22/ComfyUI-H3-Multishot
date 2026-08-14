@@ -31,7 +31,6 @@ const PROP = "h3_widget_values";
 const NODES = new Set([
     "H3MultishotMemorySampler",
     "H3MultishotSampler",
-    "H3InfiniteTakeSampler",
 ]);
 
 // v1.1 and earlier: [script, shot_count, width, height, frames_per_shot,

@@ -114,159 +114,6 @@ def _load_up_model(name):
     return out
 
 
-# Widget names the frontend grays out while tiled_vae is off. Keep in sync
-# with _tiled_vae_input_types() and web/js/h3_tiled_vae.js.
-_TILED_VAE_SETTING_NAMES = (
-    "vae_tile_size",
-    "vae_tile_overlap",
-    "vae_temporal_size",
-    "vae_temporal_overlap",
-)
-
-
-def _tiled_vae_input_types():
-    """Append-only tiled-VAE widgets. Callers must splat these LAST in optional.
-
-    Saved canvases map widgets_values by index; inserting them anywhere but
-    the end of the widget list silently shifts every later dial.
-    """
-    return {
-        "tiled_vae": ("BOOLEAN", {
-            "default": True,
-            "label_on": "tiled VAE on",
-            "label_off": "tiled VAE off",
-            "tooltip": "When ON, this node's video encode/decode uses "
-                       "ComfyUI's tiled VAE (spatial + temporal tiles) on "
-                       "the normal sampler path. Two-pass upscale is gone; "
-                       "this is not gated on it, so a single-pass render "
-                       "still tiles. Same numbers as stock VAEDecodeTiled. "
-                       "When OFF the four dials below are ignored and "
-                       "grayed out, and the VAE runs on the whole latent "
-                       "at once (more VRAM, slightly faster if it fits)."}),
-        "vae_tile_size": ("INT", {
-            "default": 512, "min": 64, "max": 4096, "step": 32,
-            "tooltip": "Pixel size of each spatial tile. Smaller uses less "
-                       "VRAM and takes longer. 512 is ComfyUI's stock "
-                       "default. Ignored (and grayed out) while tiled VAE "
-                       "is off."}),
-        "vae_tile_overlap": ("INT", {
-            "default": 64, "min": 0, "max": 4096, "step": 32,
-            "tooltip": "Pixel overlap between adjacent spatial tiles, to "
-                       "hide seams. If this is more than a quarter of "
-                       "tile size, it is clamped the same way the stock "
-                       "tiled-decode node clamps it. Ignored while tiled "
-                       "VAE is off."}),
-        "vae_temporal_size": ("INT", {
-            "default": 64, "min": 8, "max": 4096, "step": 4,
-            "tooltip": "Video VAE only: how many frames to decode (or "
-                       "encode) at a time. Smaller uses less VRAM on long "
-                       "shots. Ignored while tiled VAE is off."}),
-        "vae_temporal_overlap": ("INT", {
-            "default": 8, "min": 4, "max": 4096, "step": 4,
-            "tooltip": "Video VAE only: overlapping frames between "
-                       "temporal chunks, so motion does not hitch at "
-                       "chunk boundaries. Ignored while tiled VAE is off."}),
-    }
-
-
-def _tiled_decode_kwargs(vae, tile_size, overlap, temporal_size,
-                         temporal_overlap):
-    """Pixel-space widget numbers -> decode_tiled kwargs, matching stock.
-
-    VAEDecodeTiled divides spatial sizes by the VAE's compression and, when
-    the VAE is temporal, also divides the frame counts. Reproduce that here
-    so a 512/64/64/8 setting means the same thing on this node as on the
-    stock tiled-decode node.
-    """
-    tile_size = int(tile_size)
-    overlap = int(overlap)
-    temporal_size = int(temporal_size)
-    temporal_overlap = int(temporal_overlap)
-    if tile_size < overlap * 4:
-        overlap = tile_size // 4
-    if temporal_size < temporal_overlap * 2:
-        temporal_overlap = temporal_overlap // 2
-    tcomp = vae.temporal_compression_decode()
-    if tcomp is not None:
-        temporal_size = max(2, temporal_size // tcomp)
-        temporal_overlap = max(
-            1, min(temporal_size // 2, temporal_overlap // tcomp))
-    else:
-        temporal_size = None
-        temporal_overlap = None
-    compression = vae.spacial_compression_decode()
-    return {
-        "tile_x": tile_size // compression,
-        "tile_y": tile_size // compression,
-        "overlap": overlap // compression,
-        "tile_t": temporal_size,
-        "overlap_t": temporal_overlap,
-    }
-
-
-class _TiledVae:
-    """Proxy: encode/decode go through ComfyUI's tiled VAE; everything else
-    is forwarded. Built only when the toggle is on, so the off path is the
-    original object with zero overhead.
-    """
-
-    def __init__(self, vae, tile_size=512, overlap=64, temporal_size=64,
-                 temporal_overlap=8, tag="H3"):
-        self._vae = vae
-        self.tile_size = int(tile_size)
-        self.overlap = int(overlap)
-        self.temporal_size = int(temporal_size)
-        self.temporal_overlap = int(temporal_overlap)
-        self.tag = tag
-        self._logged = False
-
-    def __getattr__(self, name):
-        return getattr(self._vae, name)
-
-    def _log_once(self, kind, shape):
-        if self._logged:
-            return
-        self._logged = True
-        print("[%s] tiled VAE %s: tile %d overlap %d, temporal %d overlap %d"
-              "  |  %s" % (self.tag, kind, self.tile_size, self.overlap,
-                           self.temporal_size, self.temporal_overlap, shape),
-              flush=True)
-
-    def encode(self, pixels):
-        self._log_once("encode", tuple(getattr(pixels, "shape", ())))
-        kwargs = dict(tile_x=self.tile_size, tile_y=self.tile_size,
-                      overlap=self.overlap, tile_t=self.temporal_size,
-                      overlap_t=self.temporal_overlap)
-        try:
-            return self._vae.encode_tiled(pixels, **kwargs)
-        except TypeError:
-            # pre-temporal encode_tiled (tile_t was added later)
-            kwargs.pop("tile_t", None)
-            kwargs.pop("overlap_t", None)
-            return self._vae.encode_tiled(pixels, **kwargs)
-
-    def decode(self, lat):
-        self._log_once("decode", tuple(getattr(lat, "shape", ())))
-        kwargs = _tiled_decode_kwargs(
-            self._vae, self.tile_size, self.overlap,
-            self.temporal_size, self.temporal_overlap)
-        try:
-            return self._vae.decode_tiled(lat, **kwargs)
-        except TypeError:
-            kwargs.pop("tile_t", None)
-            kwargs.pop("overlap_t", None)
-            return self._vae.decode_tiled(lat, **kwargs)
-
-
-def _maybe_tile_vae(vae, tiled_vae=False, vae_tile_size=512,
-                    vae_tile_overlap=64, vae_temporal_size=64,
-                    vae_temporal_overlap=8, tag="H3"):
-    if not tiled_vae:
-        return vae
-    return _TiledVae(vae, vae_tile_size, vae_tile_overlap,
-                     vae_temporal_size, vae_temporal_overlap, tag=tag)
-
-
 def _mn_normalize(parts, mode, med=9):
     """Level luma across the WHOLE assembled chain, to ONE global target.
 
@@ -1713,8 +1560,6 @@ class H3MultishotSampler:
                            "trim, so consecutive files overlap by ~1s; the "
                            "master is still the clean join. Costs one file "
                            "write per shot."}),
-            # NEW WIDGETS GO LAST, ALWAYS.
-            **_tiled_vae_input_types(),
         }}
 
     RETURN_TYPES = ("IMAGE", "AUDIO", "INT", "IMAGE", "AUDIO")
@@ -1731,9 +1576,7 @@ class H3MultishotSampler:
             self_anchor_voice=False, reference_image_size="match",
             preview_first_shot=False, chain_gain_control="off",
             save_every_shot=False, sigmas=None, output_scale=1.0,
-            upscale_model=None, tiled_vae=True, vae_tile_size=512,
-            vae_tile_overlap=64, vae_temporal_size=64,
-            vae_temporal_overlap=8):
+            upscale_model=None):
         # two_pass_upscale is REMOVED as of 2.1.3. It spatially interpolated
         # the raw latent between passes, and H3's latent is not a spatially
         # smooth representation - interpolated values land off-manifold and
@@ -1756,12 +1599,6 @@ class H3MultishotSampler:
         from comfy_extras import nodes_custom_sampler as ncs
         from comfy_extras import nodes_minimax_h3 as mmh3
         from comfy_extras.nodes_audio import vae_decode_audio
-
-        # Independent of two_pass_upscale (removed): wraps encode/decode on
-        # the path that actually runs, so a single-pass shot still tiles.
-        video_vae = _maybe_tile_vae(
-            video_vae, tiled_vae, vae_tile_size, vae_tile_overlap,
-            vae_temporal_size, vae_temporal_overlap, tag="H3Multishot")
 
         # --- voice anchor: encode ONCE, ride in every shot's conditioning ---
         voice_block = None
@@ -2937,8 +2774,6 @@ class H3MultishotMemorySampler:
                            "composition. One seed, one canvas. A scalar "
                            "rescale moves no structure, so unlike a pixel "
                            "correction it cannot blur detail."}),
-            # NEW WIDGETS GO LAST, ALWAYS.
-            **_tiled_vae_input_types(),
         }}
 
     RETURN_TYPES = ("IMAGE", "AUDIO", "INT", "LATENT", "LATENT", "INT")
@@ -3000,10 +2835,7 @@ class H3MultishotMemorySampler:
             preview_first_shot=False,
             save_every_shot=False, sigmas=None, output_scale=1.0,
             upscale_model_name="(none)",
-            master_normalize="luma+contrast", pin_frames="22", pin_noise=0.0,
-            pin_renorm=False, tiled_vae=True, vae_tile_size=512,
-            vae_tile_overlap=64, vae_temporal_size=64,
-            vae_temporal_overlap=8):
+            master_normalize="luma+contrast", pin_frames="22", pin_noise=0.0, pin_renorm=False):
         # two_pass_upscale is REMOVED as of 2.1.3. It spatially interpolated
         # the raw latent between passes, and H3's latent is not a spatially
         # smooth representation - interpolated values land off-manifold and
@@ -3027,12 +2859,6 @@ class H3MultishotMemorySampler:
         from comfy_extras import nodes_minimax_h3 as mmh3
         from comfy_extras.nodes_audio import vae_decode_audio
         import comfy.model_management as _mm
-
-        # Independent of two_pass_upscale (removed): wraps encode/decode on
-        # the path that actually runs, so a single-pass shot still tiles.
-        video_vae = _maybe_tile_vae(
-            video_vae, tiled_vae, vae_tile_size, vae_tile_overlap,
-            vae_temporal_size, vae_temporal_overlap, tag="H3Memory")
 
         shots = _parse_script(script)
         n = shot_count if shot_count > 0 else len(shots)
@@ -4511,8 +4337,6 @@ class H3InfiniteTakeSampler:
                            "must contain exactly the matching number of "
                            "prompts (the node prints the window time-spans "
                            "if it does not)."}),
-            # NEW WIDGETS GO LAST, ALWAYS.
-            **_tiled_vae_input_types(),
         }}
 
     RETURN_TYPES = ("IMAGE", "AUDIO", "INT")
@@ -4523,9 +4347,7 @@ class H3InfiniteTakeSampler:
     def run(self, model, clip, video_vae, audio_vae, script, width, height,
             total_frames, window_frames, overlap_frames, seed, steps,
             sampler_name="euler", scheduler="simple",
-            derive_length_from_script=False, activation_reserve_gb=8.0,
-            tiled_vae=True, vae_tile_size=512, vae_tile_overlap=64,
-            vae_temporal_size=64, vae_temporal_overlap=8):
+            derive_length_from_script=False, activation_reserve_gb=8.0):
         import torch
         import comfy.samplers as cs
         import comfy.sampler_helpers as csh
@@ -4533,10 +4355,6 @@ class H3InfiniteTakeSampler:
         from comfy_extras import nodes_custom_sampler as ncs
         from comfy_extras import nodes_minimax_h3 as mmh3
         from comfy_extras.nodes_audio import vae_decode_audio
-
-        video_vae = _maybe_tile_vae(
-            video_vae, tiled_vae, vae_tile_size, vae_tile_overlap,
-            vae_temporal_size, vae_temporal_overlap, tag="H3Infinite")
 
         _sc = json.loads(script)
         # accept the rewriter's key OR a bare list, so LLMEnhance output and
