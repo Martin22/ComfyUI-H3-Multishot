@@ -1,0 +1,11 @@
+{
+  "name": "ComfyUI-H3-Multishot",
+  "install": "bash .cursor/install.sh",
+  "terminals": [
+    {
+      "name": "comfyui",
+      "command": "bash .cursor/run_comfyui.sh"
+    }
+  ],
+  "ports": [8188]
+}
